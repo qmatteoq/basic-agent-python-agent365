@@ -59,6 +59,7 @@ from microsoft.opentelemetry.a365.core import (  # noqa: E402
 
 from observability import obs_context, token_cache  # noqa: E402
 from observability.a365_callback import A365TracingCallback  # noqa: E402
+from observability.tool_tracing import current_tool_tracer, wrap_tools_for_a365  # noqa: E402
 from observability.observability_token_service import (  # noqa: E402
     acquire_initial_token,
     run_token_service,
@@ -175,6 +176,10 @@ async def lifespan(app: FastAPI):
         }
     )
     tools = await mcp_client.get_tools()
+
+    # Wrap each tool so its execution opens a real A365 ExecuteToolScope, since
+    # LangGraph's ToolNode does not reliably propagate config callbacks to tools.
+    tools = wrap_tools_for_a365(tools)
 
     agent = create_react_agent(
         model=llm,
@@ -300,17 +305,6 @@ async def chat(request: ChatRequest) -> dict[str, Any]:
     )
     invoke_details = InvokeAgentScopeDetails(endpoint=llm_endpoint)
 
-    # LangChain async callback handler — opens InferenceScope around the real LLM
-    # call and ExecuteToolScope around each tool call, matching the C# pattern.
-    a365_callback = A365TracingCallback(
-        a365_request=a365_request,
-        agent_details=obs_context.agent_details,
-        caller_details=caller_details,
-        tools_by_name=app.state.tools_by_name,
-        llm_endpoint=llm_endpoint,
-        default_model=AZURE_OPENAI_DEPLOYMENT_NAME,
-    )
-
     with InvokeAgentScope.start(
         a365_request,
         invoke_details,
@@ -320,16 +314,56 @@ async def chat(request: ChatRequest) -> dict[str, Any]:
         logger.info("[A365] → InvokeAgentScope started  session=%s user=%s", session_id, data.user.user_id)
         invoke_scope.record_input_messages([request.message])
 
-        result = await app.state.agent.ainvoke(
-            {"messages": [HumanMessage(content=request.message)]},
-            config={**config, "callbacks": [a365_callback]},
+        # LangChain async callback handler — opens InferenceScope around the real LLM
+        # call and ExecuteToolScope around each tool call, matching the C# pattern.
+        # Pass the InvokeAgentScope's OTel context as the explicit parent so child
+        # scopes nest correctly (LangGraph runs the ToolNode in a step where the
+        # agent span is not ambient, which otherwise orphans tool spans and the
+        # A365 exporter drops them).
+        a365_callback = A365TracingCallback(
+            a365_request=a365_request,
+            agent_details=obs_context.agent_details,
+            caller_details=caller_details,
+            tools_by_name=app.state.tools_by_name,
+            llm_endpoint=llm_endpoint,
+            default_model=AZURE_OPENAI_DEPLOYMENT_NAME,
+            parent_context=invoke_scope.get_context(),
         )
+
+        # Make this request's tracer visible to the wrapped MCP tools (the context
+        # var propagates through LangGraph's async task tree). Reset afterwards so
+        # it never leaks across requests.
+        tracer_token = current_tool_tracer.set(a365_callback)
+        try:
+            result = await app.state.agent.ainvoke(
+                {"messages": [HumanMessage(content=request.message)]},
+                config={**config, "callbacks": [a365_callback]},
+            )
+        finally:
+            current_tool_tracer.reset(tracer_token)
 
         messages = (result or {}).get("messages") or []
         reply_text = ""
         if messages:
             last = messages[-1]
             reply_text = getattr(last, "content", "") or ""
+
+        # Diagnostic: surface whether the model actually requested any tool calls.
+        # If this logs 0 tool calls, the model answered without using MCP tools, so
+        # on_tool_start (and ExecuteToolScope) will not fire — that is expected.
+        tool_call_count = 0
+        tool_names: list[str] = []
+        for m in messages:
+            for tc in getattr(m, "tool_calls", None) or []:
+                tool_call_count += 1
+                name = tc.get("name") if isinstance(tc, dict) else getattr(tc, "name", None)
+                if name:
+                    tool_names.append(name)
+        logger.info(
+            "[A365] tool calls requested by model: %s%s",
+            tool_call_count,
+            f" ({', '.join(tool_names)})" if tool_names else "",
+        )
 
         invoke_scope.record_output_messages([reply_text])
         logger.info("[A365] ← InvokeAgentScope ended    session=%s", session_id)

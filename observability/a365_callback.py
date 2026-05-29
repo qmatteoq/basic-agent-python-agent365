@@ -26,6 +26,7 @@ from microsoft.opentelemetry.a365.core import (
     InferenceScope,
     Request,
     ServiceEndpoint,
+    SpanDetails,
     ToolCallDetails,
 )
 
@@ -54,6 +55,7 @@ class A365TracingCallback(AsyncCallbackHandler):
         tools_by_name: dict[str, Any],
         llm_endpoint: ServiceEndpoint,
         default_model: str,
+        parent_context: Any | None = None,
     ) -> None:
         super().__init__()
         self._request = a365_request
@@ -63,6 +65,12 @@ class A365TracingCallback(AsyncCallbackHandler):
         self._tools_by_name = tools_by_name
         self._llm_endpoint = llm_endpoint
         self._default_model = default_model
+        # OTel context of the enclosing InvokeAgentScope. Passed explicitly as the
+        # parent of every child scope so InferenceScope/ExecuteToolScope nest under
+        # the agent span regardless of how LangGraph propagates the async context.
+        # Without this, tool scopes can become orphaned root spans that the A365
+        # exporter silently drops (child scopes require a parent InvokeAgentScope).
+        self._parent_context = parent_context
         # run_id -> live scope (manually entered)
         self._inference_scopes: dict[UUID, InferenceScope] = {}
         self._tool_scopes: dict[UUID, ExecuteToolScope] = {}
@@ -111,6 +119,9 @@ class A365TracingCallback(AsyncCallbackHandler):
                 details,
                 self._agent_details,
                 self._user_details,
+                SpanDetails(parent_context=self._parent_context)
+                if self._parent_context is not None
+                else None,
             )
             scope.__enter__()
             self._inference_scopes[run_id] = scope
@@ -177,23 +188,17 @@ class A365TracingCallback(AsyncCallbackHandler):
     # ------------------------------------------------------------------
     # Tools
     # ------------------------------------------------------------------
-    async def on_tool_start(
-        self,
-        serialized: dict[str, Any],
-        input_str: str,
-        *,
-        run_id: UUID,
-        inputs: dict[str, Any] | None = None,
-        **kwargs: Any,
-    ) -> None:
+    # NOTE: LangGraph's ToolNode does not reliably propagate ``config["callbacks"]``
+    # to tool execution, so on_tool_start/on_tool_end frequently never fire (the
+    # LLM node callbacks do). Instead of relying on them, the MCP tools are wrapped
+    # (see observability/tool_tracing.py) and call the explicit open/close methods
+    # below, guaranteeing an ExecuteToolScope is created under the InvokeAgentScope.
+    def open_tool_scope(self, tool: Any, arguments: Any) -> ExecuteToolScope | None:
         try:
-            tool_name = (serialized or {}).get("name") or "unknown"
-            tool = self._tools_by_name.get(tool_name)
-            arguments = inputs if inputs is not None else input_str
+            tool_name = getattr(tool, "name", None) or "unknown"
             tool_details = ToolCallDetails(
                 tool_name=tool_name,
                 tool_type="mcp",
-                tool_call_id=str(run_id),
                 arguments=arguments,
                 description=getattr(tool, "description", "") or "",
                 endpoint=ServiceEndpoint(hostname="learn.microsoft.com", port=443),
@@ -203,15 +208,18 @@ class A365TracingCallback(AsyncCallbackHandler):
                 tool_details,
                 self._agent_details,
                 self._user_details,
+                SpanDetails(parent_context=self._parent_context)
+                if self._parent_context is not None
+                else None,
             )
             scope.__enter__()
-            self._tool_scopes[run_id] = scope
-            logger.info("[A365] → ExecuteToolScope start   tool=%s run=%s", tool_name, run_id)
+            logger.info("[A365] → ExecuteToolScope start   tool=%s", tool_name)
+            return scope
         except Exception:
             logger.warning("[A365] ⚠️  ExecuteToolScope start failed", exc_info=True)
+            return None
 
-    async def on_tool_end(self, output: Any, *, run_id: UUID, **kwargs: Any) -> None:
-        scope = self._tool_scopes.pop(run_id, None)
+    def close_tool_scope(self, scope: ExecuteToolScope | None, output: Any) -> None:
         if scope is None:
             return
         try:
@@ -219,16 +227,13 @@ class A365TracingCallback(AsyncCallbackHandler):
             if not isinstance(content, (str, dict)):
                 content = str(content)
             scope.record_response(content)
-            logger.info("[A365] ← ExecuteToolScope ended   run=%s", run_id)
+            logger.info("[A365] ← ExecuteToolScope ended")
         except Exception:
             logger.warning("[A365] ⚠️  ExecuteToolScope finalize failed", exc_info=True)
         finally:
             scope.__exit__(None, None, None)
 
-    async def on_tool_error(
-        self, error: BaseException, *, run_id: UUID, **kwargs: Any
-    ) -> None:
-        scope = self._tool_scopes.pop(run_id, None)
+    def fail_tool_scope(self, scope: ExecuteToolScope | None, error: BaseException) -> None:
         if scope is None:
             return
         scope.__exit__(type(error), error, error.__traceback__)
