@@ -7,3 +7,10 @@ langchain-openai>=0.2.8
 langgraph>=0.2.50
 langchain-mcp-adapters>=0.1.0
 mcp>=1.0.0
+microsoft-opentelemetry
+# Required for the custom OTLP exporter. The microsoft-opentelemetry Python
+# distro auto-wires OTLP via opentelemetry-exporter-otlp-proto-http when
+# OTEL_EXPORTER_OTLP_ENDPOINT is set (HTTP/protobuf only — gRPC is ignored).
+opentelemetry-exporter-otlp-proto-http
+msal
+httpx

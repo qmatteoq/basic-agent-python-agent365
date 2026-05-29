@@ -1,0 +1,65 @@
+{
+  "agentBlueprintId": "182cbffc-238c-4d56-b2d8-2a6cd1d599a4",
+  "agentRegistrationId": "T_f7def20d-33de-eb87-9474-9a02d4d33356",
+  "agentBlueprintObjectId": "182cbffc-238c-4d56-b2d8-2a6cd1d599a4",
+  "agentBlueprintServicePrincipalObjectId": "ad55819b-b521-4441-a012-8dc9f74be5a3",
+  "agenticAppId": "d83fcc86-8092-4997-a5cd-158ccff844d7",
+  "agentBlueprintClientSecret": "AQAAANCMnd8BFdERjHoAwE/Cl+sBAAAA8scrdWbItkqxYw7vbFpnBAAAAAACAAAAAAAQZgAAAAEAACAAAAAoHRVS8Ilpro6JNy8htm1r06pbBthKPzqNZzl44rS9OgAAAAAOgAAAAAIAACAAAACF7ixOoj5TJbfHbfzFeCB/WthAlPaLllsRLvUPrQKscDAAAAB5P0afjJgwujAV7koqCeAiRR1cC2i9gyQ9ItqeYL03bZ7NJjdSQs5NeWvu/Up+dzZAAAAAQrRig11WZoD5bzGoevw5Z8qAyRtYP7kRVqa07jOLtYIDgogKuuE6VX9m6hI41La60UQ6ixfyhUQ/VbXcu3rj+g==",
+  "agentBlueprintClientSecretProtected": true,
+  "resourceConsents": [
+    {
+      "resourceName": "Microsoft Graph",
+      "resourceAppId": "00000003-0000-0000-c000-000000000000",
+      "consentGranted": true,
+      "consentTimestamp": "2026-05-25T11:53:46.2281965Z",
+      "scopes": [
+        "Mail.ReadWrite",
+        "Mail.Send",
+        "Chat.ReadWrite",
+        "User.Read.All",
+        "Sites.Read.All",
+        "Files.ReadWrite.All",
+        "ChannelMessage.Read.All",
+        "ChannelMessage.Send"
+      ],
+      "inheritablePermissionsConfigured": true,
+      "inheritablePermissionsAlreadyExist": false
+    },
+    {
+      "resourceName": "Agent 365 Tools",
+      "resourceAppId": "ea9ffc3e-8a23-4a7d-836d-234d7c7565c1",
+      "consentGranted": true,
+      "consentTimestamp": "2026-05-25T11:53:46.2286187Z",
+      "scopes": [
+        "McpServersMetadata.Read.All"
+      ],
+      "inheritablePermissionsConfigured": true,
+      "inheritablePermissionsAlreadyExist": false
+    },
+    {
+      "resourceName": "Observability API",
+      "resourceAppId": "9b975845-388f-4429-889e-eab1ef63949c",
+      "consentGranted": true,
+      "consentTimestamp": "2026-05-25T11:53:46.2286222Z",
+      "scopes": [
+        "Agent365.Observability.OtelWrite"
+      ],
+      "inheritablePermissionsConfigured": true,
+      "inheritablePermissionsAlreadyExist": false
+    },
+    {
+      "resourceName": "Power Platform API",
+      "resourceAppId": "8578e004-a5c6-46e7-913e-12f58912df43",
+      "consentGranted": true,
+      "consentTimestamp": "2026-05-25T11:53:46.2286233Z",
+      "scopes": [
+        "Connectivity.Connections.Read"
+      ],
+      "inheritablePermissionsConfigured": true,
+      "inheritablePermissionsAlreadyExist": false
+    }
+  ],
+  "completed": false,
+  "lastUpdated": "2026-05-25T11:54:13.1585395Z",
+  "cliVersion": "1.1.184.15970"
+}
